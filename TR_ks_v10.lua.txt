@@ -1,0 +1,679 @@
+-- TR. + ks. Full Delta Script (v10: Multi-Client Replicated 3D Eyes, Eye Flames, 4D Orbs & Poses for Other Players)
+local Players = game:GetService("Players")
+local TS = game:GetService("TweenService")
+local RS = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+
+local LP = Players.LocalPlayer
+while not LP do
+	Players.PlayerAdded:Wait()
+	LP = Players.LocalPlayer
+end
+
+local Cam = workspace.CurrentCamera
+local function getCam()
+	if not Cam or not Cam.Parent then
+		Cam = workspace.CurrentCamera
+	end
+	return Cam
+end
+
+local function getUIParent()
+	local ok1, g1 = pcall(function()
+		return (typeof(gethui) == "function" and gethui()) or nil
+	end)
+	if ok1 and g1 then return g1 end
+
+	local ok2, cg = pcall(function()
+		return game:GetService("CoreGui")
+	end)
+	if ok2 and cg then
+		local ok3 = pcall(function()
+			local test = Instance.new("Folder")
+			test.Parent = cg
+			test:Destroy()
+		end)
+		if ok3 then return cg end
+	end
+
+	return LP:WaitForChild("PlayerGui")
+end
+
+local UIParent = getUIParent()
+if UIParent:FindFirstChild("TR_GUI") then
+	pcall(function() UIParent.TR_GUI:Destroy() end)
+end
+
+local enabled, anim, flingBusy, selectedPlr = false, false, false, nil
+local FLING_SPEED = 88899899999998
+local FLING_DURATION = 0.50
+
+-- เก็บสถานะอนิเมชั่นแยกตามรายผู้เล่น (รองรับทั้งตัวเราเองและผู้เล่นคนอื่นในเซิร์ฟเวอร์)
+local playerStates = {}
+
+local function part(sz, col, mat, tr, sh, anc, colide, parent)
+	local p = Instance.new("Part")
+	p.Size = sz
+	p.Color = col
+	p.Material = mat or Enum.Material.Neon
+	p.Transparency = tr or 0
+	p.Shape = sh or Enum.PartType.Block
+	p.Anchored = anc or false
+	p.CanCollide = colide or false
+	p.CanTouch = false
+	p.CanQuery = false
+	p.Massless = not anc
+	p.Parent = parent or workspace
+	return p
+end
+
+local function weld(p0, p1, cf)
+	if not p0 or not p1 then return nil end
+	p1.CFrame = p0.CFrame * cf
+	local w = Instance.new("WeldConstraint")
+	w.Part0 = p0
+	w.Part1 = p1
+	w.Parent = p1
+	return w
+end
+
+local function saveJoints(char)
+	local map = {}
+	if not char then return map end
+	for _, d in ipairs(char:GetDescendants()) do
+		if d:IsA("Motor6D") then
+			map[d] = d.C0
+		end
+	end
+	return map
+end
+
+local function restoreJoints(map)
+	if not map then return end
+	for j, c0 in pairs(map) do
+		if j and j.Parent then
+			pcall(function() j.C0 = c0 end)
+		end
+	end
+end
+
+local function makeEye(head, isLeft, parentFolder)
+	local s, hz = isLeft and -1 or 1, head.Size.Z * 0.5
+	local base = CFrame.new(s * 0.155, 0.23, -(hz + 0.045))
+	local function blk(dx, dy, dz, sx, sy, sz, col, mat)
+		weld(head, part(Vector3.new(sx, sy, sz), col, mat, 0, nil, false, false, parentFolder), base * CFrame.new(dx, dy, dz))
+	end
+	local R, B, G, P, W, C, D = Color3.fromRGB(165,22,26), Color3.fromRGB(28,68,245), Color3.fromRGB(60,220,72), Color3.fromRGB(205,75,245), Color3.new(1,1,1), Color3.fromRGB(45,225,230), Color3.fromRGB(10,10,14)
+	for _, b in ipairs({
+		{0,0.115,0.008,0.12,0.045,0.04,D,Enum.Material.SmoothPlastic},
+		{0,-0.115,0.008,0.12,0.045,0.04,D,Enum.Material.SmoothPlastic},
+		{-0.095,0,0.008,0.045,0.19,0.04,D,Enum.Material.SmoothPlastic},
+		{0.095,0,0.008,0.045,0.19,0.04,D,Enum.Material.SmoothPlastic},
+	}) do blk(b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8]) end
+	for _, x in ipairs({-1, 1}) do
+		for _, o in ipairs({
+			{-0.062,0.065,0.052,0.055},{-0.068,0.025,0.052,0.060},{-0.068,-0.015,0.052,0.060},{-0.062,-0.055,0.052,0.055},
+			{-0.045,-0.088,0.050,0.048},{-0.045,0.092,0.050,0.048},{-0.025,0.102,0.045,0.045},{-0.025,-0.098,0.045,0.045},
+		}) do blk(o[1]*x, o[2], 0, o[3], o[4], 0.045, x == -1 and R or B) end
+	end
+	for _, m in ipairs({
+		{0,0.068,-0.005,0.052,0.062,0.05,G},
+		{0,0,-0.006,0.052,0.075,0.052,P},
+		{0.003,0,-0.010,0.026,0.028,0.058,W},
+		{0,-0.068,-0.005,0.052,0.062,0.05,C},
+	}) do blk(m[1], m[2], m[3], m[4], m[5], m[6], m[7]) end
+end
+
+local function makeFlame(head, isLeft, parentFolder, spikeList)
+	local s = isLeft and -1 or 1
+	local anc = part(Vector3.new(0.05,0.05,0.05), Color3.new(), nil, 1, nil, false, false, parentFolder)
+	weld(head, anc, CFrame.new(s*0.55, 0.22, -0.35))
+	local f = Instance.new("Fire", anc)
+	f.Size, f.Heat, f.Color, f.SecondaryColor = 2.4, 14, Color3.fromRGB(185,20,30), Color3.fromRGB(45,75,255)
+	for i, sp in ipairs({
+		{CFrame.new(s*0.48,0.22,-0.45)*CFrame.Angles(0,s*math.rad(-20),s*math.rad(-35)), Vector3.new(0.14,0.55,0.14)},
+		{CFrame.new(s*0.58,0.34,-0.35)*CFrame.Angles(0,s*math.rad(-25),s*math.rad(-48)), Vector3.new(0.16,0.72,0.16)},
+		{CFrame.new(s*0.65,0.24,-0.25)*CFrame.Angles(0,s*math.rad(-30),s*math.rad(-62)), Vector3.new(0.15,0.65,0.15)},
+		{CFrame.new(s*0.62,0.12,-0.20)*CFrame.Angles(0,s*math.rad(-30),s*math.rad(-78)), Vector3.new(0.13,0.52,0.13)},
+		{CFrame.new(s*0.50,0.05,-0.32)*CFrame.Angles(0,s*math.rad(-20),s*math.rad(-95)), Vector3.new(0.11,0.42,0.11)},
+	}) do
+		local p1 = part(sp[2], Color3.fromRGB(155,15,22), nil, 0, nil, false, false, parentFolder)
+		local p2 = part(sp[2]*Vector3.new(0.55,0.85,1.05), Color3.fromRGB(35,65,255), nil, 0, nil, false, false, parentFolder)
+		weld(head, p1, sp[1])
+		weld(head, p2, sp[1]*CFrame.new(0,0,-0.02))
+		table.insert(spikeList, {p1=p1, p2=p2, base=sp[2], idx=i})
+	end
+end
+
+local function makeOrb(hrp, side, parentFolder)
+	local shell = part(Vector3.new(2.05,2.05,2.05), Color3.fromRGB(12,12,18), Enum.Material.SmoothPlastic, 0.25, Enum.PartType.Ball, true, false, parentFolder)
+	local core = part(Vector3.new(1.7,1.7,1.7), Color3.fromRGB(240,20,30), Enum.Material.Neon, 0, Enum.PartType.Ball, true, false, parentFolder)
+	local cube = part(Vector3.new(1.2,1.2,1.2), Color3.fromRGB(205,65,255), Enum.Material.ForceField, 0, Enum.PartType.Block, true, false, parentFolder)
+	local coils = {}
+	for st = 1, 2 do
+		local segs = {}
+		for k = 1, 14 do
+			table.insert(segs, {p=part(Vector3.new(0.08,0.08,0.46), Color3.fromRGB(215,75,255), Enum.Material.Neon, 0.05, nil, true, false, parentFolder), idx=k, total=14})
+		end
+		table.insert(coils, {segs=segs, ph=st*math.pi, dir=st==1 and 1 or -1})
+	end
+	return {side=side, pos=hrp.Position+Vector3.new(side*3.5,1.2,0), shell=shell, core=core, cube=cube, coils=coils}
+end
+
+local function applyPose(char, list, refJoints)
+	if not char or not refJoints then return end
+	for n, cf in pairs(list) do
+		local j = char:FindFirstChild(n, true)
+		if j and j:IsA("Motor6D") and refJoints[j] then
+			j.C0 = refJoints[j] * cf
+		end
+	end
+end
+
+local function meditate(char, t, refJoints)
+	local b, p = math.sin(t*3), math.sin(t*4.5)
+	applyPose(char, {
+		RootJoint = CFrame.Angles(math.rad(-14)+b*0.03, b*0.05, 0),
+		Neck = CFrame.Angles(math.rad(14)-b*0.03, 0, 0),
+		Waist = CFrame.Angles(math.rad(-12)+b*0.03, 0, 0),
+		["Right Shoulder"] = CFrame.Angles(math.rad(-58)+b*0.06, math.rad(-25), math.rad(-18)),
+		["Left Shoulder"] = CFrame.Angles(math.rad(-58)+b*0.06, math.rad(25), math.rad(18)),
+		RightShoulder = CFrame.Angles(math.rad(-55)+b*0.06, math.rad(-20), math.rad(-16)),
+		LeftShoulder = CFrame.Angles(math.rad(-55)+b*0.06, math.rad(20), math.rad(16)),
+		["Right Hip"] = CFrame.Angles(math.rad(-74)+p*0.05, math.rad(14), math.rad(-12)),
+		["Left Hip"] = CFrame.Angles(math.rad(-74)-p*0.05, math.rad(-14), math.rad(12)),
+		RightHip = CFrame.Angles(math.rad(-72)+p*0.05, math.rad(12), 0),
+		LeftHip = CFrame.Angles(math.rad(-72)-p*0.05, math.rad(-12), 0),
+	}, refJoints)
+end
+
+local function lockFloatPose(char, pitchAngle, refJoints)
+	local ep = math.clamp(pitchAngle, -0.55, 0.55) * 0.55
+	applyPose(char, {
+		RootJoint = CFrame.Angles(math.rad(-52)+ep, 0, 0),
+		Neck = CFrame.Angles(math.rad(46)-ep*0.7, 0, 0),
+		Waist = CFrame.Angles(math.rad(-26), 0, 0),
+		["Right Shoulder"] = CFrame.Angles(math.rad(-68), 0, math.rad(-38)),
+		["Left Shoulder"] = CFrame.Angles(math.rad(-68), 0, math.rad(38)),
+		RightShoulder = CFrame.Angles(math.rad(-65), 0, math.rad(-35)),
+		LeftShoulder = CFrame.Angles(math.rad(-65), 0, math.rad(35)),
+		["Right Hip"] = CFrame.Angles(math.rad(-52), 0, math.rad(-6)),
+		["Left Hip"] = CFrame.Angles(math.rad(-52), 0, math.rad(6)),
+		RightHip = CFrame.Angles(math.rad(-48), 0, 0),
+		LeftHip = CFrame.Angles(math.rad(-48), 0, 0),
+	}, refJoints)
+end
+
+-- ==================== MULTI-PLAYER 3D FX ENGINE (ทุกคนในเซิร์ฟเวอร์เห็น) ====================
+local function removePlayerFX(plr)
+	local st = playerStates[plr]
+	if not st then return end
+	if st.bv then pcall(function() st.bv:Destroy() end) st.bv = nil end
+	if st.floorPart then pcall(function() st.floorPart:Destroy() end) st.floorPart = nil end
+	restoreJoints(st.joints)
+	if st.folder then pcall(function() st.folder:Destroy() end) st.folder = nil end
+	pcall(function()
+		local face = plr.Character and plr.Character:FindFirstChild("Head") and plr.Character.Head:FindFirstChild("face")
+		if face then face.Transparency = 0 end
+	end)
+	playerStates[plr] = nil
+end
+
+local function clearAllFX()
+	for plr in pairs(playerStates) do
+		removePlayerFX(plr)
+	end
+	playerStates = {}
+	pcall(function()
+		local c = getCam()
+		if c then c.CameraType = Enum.CameraType.Custom end
+	end)
+end
+
+local function attachFXToPlayer(plr, isLocal)
+	if not plr or not plr.Character then return end
+	local char = plr.Character
+	local head = char:FindFirstChild("Head")
+	local hrp = char:FindFirstChild("HumanoidRootPart")
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if not head or not hrp or not hum then return end
+
+	removePlayerFX(plr)
+
+	local fxFolder = Instance.new("Folder", workspace)
+	fxFolder.Name = "TR_FX_" .. plr.Name
+
+	local jMap = saveJoints(char)
+	local spList = {}
+	if head:FindFirstChild("face") then head.face.Transparency = 1 end
+
+	makeEye(head, true, fxFolder)
+	makeEye(head, false, fxFolder)
+	makeFlame(head, true, fxFolder, spList)
+	makeFlame(head, false, fxFolder, spList)
+
+	local lOrb = makeOrb(hrp, -1, fxFolder)
+	local rOrb = makeOrb(hrp, 1, fxFolder)
+
+	local localBv, baseY, floorBaseY = nil, nil, nil
+	if isLocal then
+		localBv = Instance.new("BodyVelocity", hrp)
+		localBv.Name = "TR_IdleHover"
+		localBv.MaxForce = Vector3.new(0, math.huge, 0)
+		localBv.Velocity = Vector3.zero
+	end
+
+	playerStates[plr] = {
+		player = plr,
+		isLocal = isLocal,
+		folder = fxFolder,
+		joints = jMap,
+		spikes = spList,
+		lOrb = lOrb,
+		rOrb = rOrb,
+		bv = localBv,
+		baseY = baseY,
+		floorBaseY = floorBaseY,
+		floorPart = nil,
+		t = math.random() * 10,
+	}
+end
+
+local function startGlobalRenderLoop()
+	return RS.RenderStepped:Connect(function(dt)
+		for plr, st in pairs(playerStates) do
+			pcall(function()
+				if not plr or not plr.Parent or not plr.Character then
+					removePlayerFX(plr)
+					return
+				end
+				local char = plr.Character
+				local hrp = char:FindFirstChild("HumanoidRootPart")
+				local hum = char:FindFirstChildOfClass("Humanoid")
+				if not hrp or not hrp.Parent or not hum or not hum.Parent then return end
+
+				st.t += dt
+				local t = st.t
+
+				-- ขยับไฟหางตา 3D
+				for _, sp in ipairs(st.spikes) do
+					local fl = 1 + math.sin(t*16 + sp.idx*1.7)*0.15
+					sp.p1.Size = sp.base * Vector3.new(1, fl, 1)
+					sp.p2.Size = sp.base * Vector3.new(0.55, 0.85*fl, 1.05)
+				end
+
+				-- อัปเดตท่าทางและลอยตัว (เฉพาะตัวเราควบคุมฟิสิกส์/ลอยตัว ส่วนผู้เล่นอื่นอัปเดตท่าลอย/นั่งสมาธิตามการเคลื่อนที่)
+				local moveMag = hum.MoveDirection.Magnitude
+				if st.isLocal and not flingBusy then
+					if moveMag < 0.05 then
+						if not st.baseY then
+							st.baseY = hrp.Position.Y + 1.8
+							st.floorBaseY = hrp.Position.Y - 1.55
+						end
+						if not st.floorPart or not st.floorPart.Parent then
+							st.floorPart = part(Vector3.new(6, 0.5, 6), Color3.new(), nil, 1, nil, true, true, st.folder)
+						end
+						local off = math.sin(t*4.5) * 0.65
+						st.floorPart.Position = Vector3.new(hrp.Position.X, st.floorBaseY + off, hrp.Position.Z)
+						if st.bv then
+							st.bv.MaxForce = Vector3.new(0, math.huge, 0)
+							st.bv.Velocity = Vector3.new(0, math.clamp((st.baseY + off - hrp.Position.Y)*10, -18, 18), 0)
+						end
+						meditate(char, t, st.joints)
+					else
+						st.baseY, st.floorBaseY = nil, nil
+						if st.floorPart then st.floorPart:Destroy() st.floorPart = nil end
+						local curCam = getCam()
+						local pitch = curCam and math.asin(math.clamp(curCam.CFrame.LookVector.Y, -1, 1)) or 0
+						if st.bv then
+							st.bv.MaxForce = Vector3.new(0, math.huge, 0)
+							st.bv.Velocity = Vector3.new(0, math.sin(pitch)*(hum.WalkSpeed*1.15)*moveMag, 0)
+						end
+						lockFloatPose(char, pitch, st.joints)
+					end
+				elseif not st.isLocal then
+					if moveMag < 0.05 then
+						meditate(char, t, st.joints)
+					else
+						local vyPitch = math.asin(math.clamp(hrp.AssemblyLinearVelocity.Unit.Y, -0.55, 0.55))
+						lockFloatPose(char, vyPitch or 0, st.joints)
+					end
+				end
+
+				-- อัปเดตบอล 4 มิติซ้าย-ขวาให้ลอยตามตัวละครของแต่ละคน
+				local look = Vector3.new(hrp.CFrame.LookVector.X, 0, hrp.CFrame.LookVector.Z)
+				look = look.Magnitude < 0.001 and Vector3.new(0, 0, -1) or look.Unit
+				local right = Vector3.new(-look.Z, 0, look.X)
+				local spd = math.max(0, Vector3.new(hrp.AssemblyLinearVelocity.X, 0, hrp.AssemblyLinearVelocity.Z):Dot(look))
+				local trail = 0.75 + math.clamp(spd*0.08, 0, 1.6)
+				local bob = math.sin(t*3.5) * 0.42
+
+				for _, o in ipairs({st.lOrb, st.rOrb}) do
+					o.pos = o.pos:Lerp(hrp.Position + right*(o.side*3.5) - look*trail + Vector3.new(0, 1.2+bob, 0), math.clamp(dt*8.5, 0, 1))
+					local cf = CFrame.new(o.pos)
+					o.shell.CFrame = cf
+					o.core.CFrame = cf
+					o.cube.CFrame = cf * CFrame.Angles(t*2.4, t*3.2, t*1.8)
+					for _, stCoil in ipairs(o.coils) do
+						for _, sgItem in ipairs(stCoil.segs) do
+							local function pt(f)
+								local a = f*math.pi*2.4 + t*3.2*stCoil.dir + stCoil.ph
+								local y = math.sin(f*math.pi*2 + t*2.5 + stCoil.ph) * 0.78
+								local r = math.sqrt(math.max(0.25, 1.22*1.22 - y*y))
+								return o.pos + Vector3.new(math.cos(a)*r, y, math.sin(a)*r)
+							end
+							local p1, p2 = pt((sgItem.idx-1)/sgItem.total), pt(sgItem.idx/sgItem.total)
+							sgItem.p.Size = Vector3.new(0.085, 0.085, math.max(0.05, (p2-p1).Magnitude*1.15))
+							sgItem.p.CFrame = CFrame.lookAt((p1+p2)*0.5, p2)
+						end
+					end
+				end
+			end)
+		end
+	end)
+end
+
+-- ==================== GUI ====================
+local sg = Instance.new("ScreenGui")
+sg.Name = "TR_GUI"
+sg.ResetOnSpawn = false
+pcall(function() sg.IgnoreGuiInset = true end)
+sg.Parent = UIParent
+
+local function round(o, r) Instance.new("UICorner", o).CornerRadius = UDim.new(0, r or 8) end
+local function drag(h, t)
+	local d, sIn, sPos
+	h.InputBegan:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+			d, sIn, sPos = true, i.Position, t.Position
+			i.Changed:Connect(function() if i.UserInputState == Enum.UserInputState.End then d = false end end)
+		end
+	end)
+	UIS.InputChanged:Connect(function(i)
+		if d and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+			local delta = i.Position - sIn
+			t.Position = UDim2.new(sPos.X.Scale, sPos.X.Offset + delta.X, sPos.Y.Scale, sPos.Y.Offset + delta.Y)
+		end
+	end)
+end
+
+local function makeWin(btnText, yScale, winTitle, accent, xScale, size)
+	local b = Instance.new("TextButton", sg)
+	b.Size, b.Position, b.BackgroundColor3, b.Text, b.TextColor3, b.Font, b.TextSize = UDim2.fromOffset(52,52), UDim2.fromScale(0.05,yScale), Color3.fromRGB(15,15,22), btnText, accent, Enum.Font.GothamBlack, 19
+	round(b, 999)
+	Instance.new("UIStroke", b).Color = accent
+
+	local f = Instance.new("Frame", sg)
+	f.Size, f.Position, f.BackgroundColor3, f.Visible = size, UDim2.fromScale(xScale,0.38), Color3.fromRGB(14,14,20), false
+	round(f, 12)
+	Instance.new("UIStroke", f).Color = accent
+
+	local tl = Instance.new("TextLabel", f)
+	tl.Size, tl.Position, tl.BackgroundTransparency, tl.Text, tl.TextColor3, tl.Font, tl.TextSize, tl.TextXAlignment = UDim2.new(1,-35,0,34), UDim2.fromOffset(12,0), 1, winTitle, accent, Enum.Font.GothamBold, 14, Enum.TextXAlignment.Left
+
+	local x = Instance.new("TextButton", f)
+	x.Size, x.Position, x.BackgroundTransparency, x.Text, x.TextColor3, x.Font, x.TextSize = UDim2.fromOffset(30,30), UDim2.new(1,-32,0,2), 1, "✕", Color3.fromRGB(255,80,80), Enum.Font.GothamBold, 15
+	drag(b, b)
+	drag(tl, f)
+	b.MouseButton1Click:Connect(function() f.Visible = not f.Visible end)
+	x.MouseButton1Click:Connect(function() f.Visible = false end)
+	return f
+end
+
+local trFrame = makeWin("TR.", 0.25, "TR. | ANIME (ALL SEE)", Color3.fromRGB(255,45,75), 0.28, UDim2.fromOffset(250,155))
+
+local btn = Instance.new("TextButton", trFrame)
+btn.Size, btn.Position, btn.BackgroundColor3, btn.Text, btn.TextColor3, btn.Font, btn.TextSize = UDim2.new(0.88,0,0,52), UDim2.new(0.06,0,0,42), Color3.fromRGB(28,28,40), "😵 เปิดใช้งาน : ปิด", Color3.fromRGB(220,220,230), Enum.Font.GothamBold, 14
+round(btn, 10)
+
+local status = Instance.new("TextLabel", trFrame)
+status.Size, status.Position, status.BackgroundTransparency, status.Text, status.TextColor3, status.Font, status.TextSize = UDim2.new(0.88,0,0,30), UDim2.new(0.06,0,0,102), 1, "สถานะ: พร้อม (แสดงผลทุกผู้เล่นในแมพ)", Color3.fromRGB(160,165,185), Enum.Font.Gotham, 11
+
+local ksFrame = makeWin("ks.", 0.37, "ks. | ฟริ้นผู้เล่น", Color3.fromRGB(80,210,255), 0.54, UDim2.fromOffset(275,245))
+local pickBar = Instance.new("Frame", ksFrame)
+pickBar.Size, pickBar.Position, pickBar.BackgroundColor3 = UDim2.new(0.92,0,0,36), UDim2.new(0.04,0,0,38), Color3.fromRGB(24,26,38)
+round(pickBar)
+
+local avatarImg = Instance.new("ImageLabel", pickBar)
+avatarImg.Size, avatarImg.Position, avatarImg.BackgroundColor3 = UDim2.fromOffset(28,28), UDim2.fromOffset(4,4), Color3.fromRGB(15,15,22)
+round(avatarImg, 999)
+
+local chosenLbl = Instance.new("TextLabel", pickBar)
+chosenLbl.Size, chosenLbl.Position, chosenLbl.BackgroundTransparency, chosenLbl.Text, chosenLbl.TextColor3, chosenLbl.Font, chosenLbl.TextSize, chosenLbl.TextXAlignment = UDim2.new(1,-72,1,0), UDim2.fromOffset(38,0), 1, "เลือกผู้เล่นก่อน", Color3.new(1,1,1), Enum.Font.GothamBold, 12, Enum.TextXAlignment.Left
+
+local refreshBtn = Instance.new("TextButton", pickBar)
+refreshBtn.Size, refreshBtn.Position, refreshBtn.BackgroundColor3, refreshBtn.Text, refreshBtn.TextColor3, refreshBtn.Font, refreshBtn.TextSize = UDim2.fromOffset(32,26), UDim2.new(1,-36,0,5), Color3.fromRGB(40,85,130), "↻", Color3.new(1,1,1), Enum.Font.GothamBold, 14
+round(refreshBtn, 6)
+
+local listScroll = Instance.new("ScrollingFrame", ksFrame)
+listScroll.Size, listScroll.Position, listScroll.BackgroundColor3, listScroll.ScrollBarThickness, listScroll.CanvasSize = UDim2.new(0.92,0,0,104), UDim2.new(0.04,0,0,80), Color3.fromRGB(18,20,30), 4, UDim2.fromOffset(0,0)
+round(listScroll)
+local layout = Instance.new("UIListLayout", listScroll)
+layout.Padding, layout.SortOrder = UDim.new(0,4), Enum.SortOrder.Name
+
+local flingBtn = Instance.new("TextButton", ksFrame)
+flingBtn.Size, flingBtn.Position, flingBtn.BackgroundColor3, flingBtn.Text, flingBtn.TextColor3, flingBtn.Font, flingBtn.TextSize = UDim2.new(0.92,0,0,36), UDim2.new(0.04,0,0,190), Color3.fromRGB(25,115,185), "⚡ ฟริ้นผู้เล่น (0.50s)", Color3.new(1,1,1), Enum.Font.GothamBold, 13
+round(flingBtn)
+
+local ksStatus = Instance.new("TextLabel", ksFrame)
+ksStatus.Size, ksStatus.Position, ksStatus.BackgroundTransparency, ksStatus.Text, ksStatus.TextColor3, ksStatus.Font, ksStatus.TextSize = UDim2.new(0.92,0,0,16), UDim2.new(0.04,0,1,-18), 1, "สถานะ: พร้อมฟริ้น", Color3.fromRGB(150,185,220), Enum.Font.Gotham, 11
+
+local function setAvatar(plr, img)
+	task.spawn(function()
+		if not plr then img.Image = "" return end
+		local ok, url = pcall(function()
+			return Players:GetUserThumbnailAsync(plr.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
+		end)
+		if ok and url and img and img.Parent then img.Image = url end
+	end)
+end
+
+local function selectPlayer(plr)
+	selectedPlr = plr
+	chosenLbl.Text = plr and (plr.DisplayName .. " (@" .. plr.Name .. ")") or "เลือกผู้เล่นก่อน"
+	setAvatar(plr, avatarImg)
+	ksStatus.Text = plr and ("เป้าหมาย: " .. plr.Name) or "สถานะ: พร้อมฟริ้น"
+end
+
+local function refreshPlayerList()
+	for _, c in ipairs(listScroll:GetChildren()) do
+		if c:IsA("TextButton") then c:Destroy() end
+	end
+	local count = 0
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LP then
+			count += 1
+			local row = Instance.new("TextButton", listScroll)
+			row.Name, row.Size, row.BackgroundColor3, row.Text = plr.Name, UDim2.new(1,-8,0,34), Color3.fromRGB(28,32,48), ""
+			round(row, 6)
+			local ico = Instance.new("ImageLabel", row)
+			ico.Size, ico.Position, ico.BackgroundColor3 = UDim2.fromOffset(26,26), UDim2.fromOffset(4,4), Color3.fromRGB(14,15,22)
+			round(ico, 999)
+			setAvatar(plr, ico)
+			local nm = Instance.new("TextLabel", row)
+			nm.Size, nm.Position, nm.BackgroundTransparency, nm.Text, nm.TextColor3, nm.Font, nm.TextSize, nm.TextXAlignment = UDim2.new(1,-36,1,0), UDim2.fromOffset(34,0), 1, plr.DisplayName .. " (" .. plr.Name .. ")", Color3.new(1,1,1), Enum.Font.GothamSemibold, 11, Enum.TextXAlignment.Left
+			row.MouseButton1Click:Connect(function() selectPlayer(plr) end)
+		end
+	end
+	listScroll.CanvasSize = UDim2.fromOffset(0, math.max(0, count*38))
+	if selectedPlr and selectedPlr.Parent ~= Players then selectPlayer(nil) end
+end
+
+refreshBtn.MouseButton1Click:Connect(refreshPlayerList)
+Players.PlayerAdded:Connect(function(plr)
+	refreshPlayerList()
+	if enabled and plr ~= LP then
+		plr.CharacterAdded:Connect(function()
+			if enabled then
+				task.wait(0.3)
+				attachFXToPlayer(plr, false)
+			end
+		end)
+		if plr.Character then
+			task.spawn(function()
+				task.wait(0.3)
+				if enabled then attachFXToPlayer(plr, false) end
+			end)
+		end
+	end
+end)
+Players.PlayerRemoving:Connect(function(p)
+	if selectedPlr == p then selectPlayer(nil) end
+	removePlayerFX(p)
+	refreshPlayerList()
+end)
+refreshPlayerList()
+
+local function setCharNoClip(char, state)
+	if not char then return end
+	for _, p in ipairs(char:GetDescendants()) do
+		if p:IsA("BasePart") then
+			p.CanCollide = not state
+		end
+	end
+end
+
+local function flingTarget(targetPlr)
+	if flingBusy then return end
+	local tChar = targetPlr and targetPlr.Character
+	local tRoot = tChar and tChar:FindFirstChild("HumanoidRootPart")
+	local char = LP.Character
+	local hrp, hum = char and char:FindFirstChild("HumanoidRootPart"), char and char:FindFirstChildOfClass("Humanoid")
+	if not tRoot or not hrp or not hum then
+		ksStatus.Text = "ไม่พบตัวละครเป้าหมาย"
+		return
+	end
+
+	flingBusy = true
+	ksStatus.Text = "กำลังฟริ้น " .. targetPlr.Name .. "..."
+	local returnCF, oldGrav = hrp.CFrame, workspace.Gravity
+	local fBv, fAv = Instance.new("BodyVelocity", hrp), Instance.new("BodyAngularVelocity", hrp)
+	fBv.MaxForce, fBv.P = Vector3.one*1e18, 1e12
+	fAv.MaxTorque, fAv.AngularVelocity = Vector3.one*1e18, Vector3.one*FLING_SPEED
+	workspace.Gravity, hum.PlatformStand = 0, true
+	setCharNoClip(char, true)
+
+	local elapsed = 0
+	while elapsed < FLING_DURATION do
+		elapsed += RS.Heartbeat:Wait()
+		local r = targetPlr.Character and targetPlr.Character:FindFirstChild("HumanoidRootPart")
+		if r and hrp and hrp.Parent then
+			local offset = Vector3.new(math.sin(elapsed*60)*0.45, math.cos(elapsed*50)*0.35, math.cos(elapsed*60)*0.45)
+			hrp.CFrame = CFrame.new(r.Position + offset) * CFrame.Angles(elapsed*35, elapsed*45, elapsed*25)
+			local pushDir = (r.CFrame.LookVector * 0.7 + Vector3.new(math.sin(elapsed*40)*0.6, 0.85, math.cos(elapsed*40)*0.6)).Unit
+			fBv.Velocity = pushDir * FLING_SPEED
+			fAv.AngularVelocity = Vector3.one * FLING_SPEED
+		end
+	end
+
+	fBv:Destroy()
+	fAv:Destroy()
+	workspace.Gravity = oldGrav
+	setCharNoClip(char, false)
+	if hum and hum.Parent then hum.PlatformStand = false end
+	if hrp and hrp.Parent then
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.AssemblyAngularVelocity = Vector3.zero
+		hrp.CFrame = returnCF
+		local anchorHold = Instance.new("BodyVelocity", hrp)
+		anchorHold.MaxForce = Vector3.one * 1e12
+		anchorHold.Velocity = Vector3.zero
+		task.delay(0.08, function()
+			if anchorHold and anchorHold.Parent then anchorHold:Destroy() end
+			if hrp and hrp.Parent then
+				hrp.AssemblyLinearVelocity = Vector3.zero
+				hrp.AssemblyAngularVelocity = Vector3.zero
+				hrp.CFrame = returnCF
+			end
+		end)
+	end
+	ksStatus.Text = "ฟริ้นเสร็จแล้ว (กลับจุดเดิม)"
+	flingBusy = false
+end
+
+flingBtn.MouseButton1Click:Connect(function()
+	task.spawn(function() flingTarget(selectedPlr) end)
+end)
+
+-- ==================== ANIMATION SEQUENCE (แสดงอนิเมชั่นทุกอย่างให้ผู้เล่นในเซิร์ฟเวอร์เห็น) ====================
+local function camTo(pos, look, t)
+	local c = getCam()
+	if not c then return end
+	pcall(function()
+		TS:Create(c, TweenInfo.new(t, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {CFrame = CFrame.lookAt(pos, look)}):Play()
+	end)
+	task.wait(t * 0.85)
+end
+
+local globalConn = nil
+
+local function activateAllPlayersFX()
+	if globalConn then globalConn:Disconnect() globalConn = nil end
+	clearAllFX()
+
+	for _, plr in ipairs(Players:GetPlayers()) do
+		attachFXToPlayer(plr, plr == LP)
+		if plr ~= LP then
+			plr.CharacterAdded:Connect(function()
+				if enabled then
+					task.wait(0.3)
+					attachFXToPlayer(plr, false)
+				end
+			end)
+		end
+	end
+
+	globalConn = startGlobalRenderLoop()
+end
+
+local function runSeq()
+	local char = LP.Character
+	local head, hrp, hum = char and char:FindFirstChild("Head"), char and char:FindFirstChild("HumanoidRootPart"), char and char:FindFirstChildOfClass("Humanoid")
+	if not head or not hrp or not hum then return end
+	anim = true
+
+	activateAllPlayersFX()
+
+	local c = getCam()
+	if c then c.CameraType = Enum.CameraType.Scriptable end
+
+	status.Text = "สถานะ: เปิดเนตร 3D ให้ทุกคนในแมพ..."
+	camTo((head.CFrame * CFrame.new(0,0.15,-2.6)).Position, head.Position + Vector3.new(0,0.1,0), 0.55)
+	if not enabled then
+		if globalConn then globalConn:Disconnect() globalConn = nil end
+		clearAllFX()
+		anim = false
+		return
+	end
+	task.wait(0.55)
+
+	status.Text = "สถานะ: แสดงไฟหางตาและบอล 4D ทุกผู้เล่น..."
+	camTo((hrp.CFrame * CFrame.new(0,1.5,-10.5)).Position, hrp.Position + Vector3.new(0,0.8,0), 0.65)
+	task.wait(0.75)
+
+	local endCam = getCam()
+	if endCam then endCam.CameraType = Enum.CameraType.Custom end
+	status.Text = "สถานะ: เปิดอยู่ (ทุกคนในแมพเห็นครบ)"
+	anim = false
+end
+
+btn.MouseButton1Click:Connect(function()
+	if anim then return end
+	enabled = not enabled
+	btn.Text = enabled and "😵 เปิดใช้งาน : เปิด" or "😵 เปิดใช้งาน : ปิด"
+	btn.BackgroundColor3 = enabled and Color3.fromRGB(165,20,45) or Color3.fromRGB(28,28,40)
+	if enabled then
+		task.spawn(runSeq)
+	else
+		if globalConn then globalConn:Disconnect() globalConn = nil end
+		clearAllFX()
+		status.Text = "สถานะ: ปิดแล้ว"
+	end
+end)
+
+LP.CharacterAdded:Connect(function()
+	enabled, anim, flingBusy = false, false, false
+	btn.Text, btn.BackgroundColor3, status.Text = "😵 เปิดใช้งาน : ปิด", Color3.fromRGB(28,28,40), "สถานะ: พร้อม (แสดงผลทุกผู้เล่นในแมพ)"
+	if globalConn then globalConn:Disconnect() globalConn = nil end
+	clearAllFX()
+end)
